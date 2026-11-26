@@ -1,0 +1,83 @@
+﻿@page "/stats"
+@using Microsoft.EntityFrameworkCore
+@using TeamProject.Data
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<PageTitle>Статистика</PageTitle>
+<h1>Статистика</h1>
+
+<h2>1. Готовые пресеты</h2>
+<ul>
+    @foreach (var p in presets)
+    {
+        <li>[@p.WorkoutType] @p.Title — @p.RoundsCount раундов (@p.WorkSeconds с / @p.RestSeconds с)</li>
+    }
+</ul>
+
+<h2>2. Параметры профиля (id = 1)</h2>
+@if (selectedProfile is not null)
+{
+    <p>@selectedProfile.Title: @selectedProfile.RoundsCount раундов, работа @selectedProfile.WorkSeconds с, отдых @selectedProfile.RestSeconds с</p>
+}
+else
+{
+    <p>Профиль не найден</p>
+}
+
+<h2>3. История тренировок</h2>
+<ol>
+    @foreach (var h in history)
+    {
+        <li>[@h.WorkoutType] @h.ProfileName — выполнено @h.CompletedRounds из @h.PlannedRounds (@h.FinishedAt.ToLocalTime())</li>
+    }
+</ol>
+
+@code {
+    private record PresetItem(int Id, string WorkoutType, string Title, int RoundsCount, int WorkSeconds, int RestSeconds);
+    private record ProfileItem(string Title, int RoundsCount, int WorkSeconds, int RestSeconds);
+    private record HistoryItem(int Id, string WorkoutType, string ProfileName, int CompletedRounds, int PlannedRounds, DateTime FinishedAt);
+
+    private List<PresetItem> presets = [];
+    private ProfileItem? selectedProfile;
+    private List<HistoryItem> history = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+
+        // 1. Список готовых пресетов с названием типа тренировки
+        presets = await db.WorkoutProfiles
+            .Where(p => p.IsPreset)
+            .OrderBy(p => p.Id)
+            .Select(p => new PresetItem(
+                p.Id,
+                p.Type.Name,
+                p.Title,
+                p.RoundsCount,
+                p.WorkSeconds,
+                p.RestSeconds))
+            .ToListAsync();
+
+        // 2. Параметры выбранного профиля (id = 1)
+        selectedProfile = await db.WorkoutProfiles
+            .Where(p => p.Id == 1)
+            .Select(p => new ProfileItem(
+                p.Title,
+                p.RoundsCount,
+                p.WorkSeconds,
+                p.RestSeconds))
+            .FirstOrDefaultAsync();
+
+        // 3. История завершённых тренировок от новых к старым
+        history = await db.WorkoutHistory
+            .OrderByDescending(h => h.FinishedAt)
+            .Select(h => new HistoryItem(
+                h.Id,
+                h.Profile.Type.Name,
+                h.Profile.Title,
+                h.CompletedRounds,
+                h.Profile.RoundsCount,
+                h.FinishedAt))
+            .ToListAsync();
+    }
+}

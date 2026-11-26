@@ -1,0 +1,16 @@
+@page "/"
+
+<PageTitle>Наш проект</PageTitle>
+
+@* TODO (урок 1): название проекта, проблема в одном предложении, для кого он *@
+<h1>Название нашего проекта</h1>
+<p class="lead">Какую проблему решает и для кого.</p>
+
+<AuthorizeView>
+    <Authorized>
+        <p>Вы вошли как <b>@context.User.Identity?.Name</b>.</p>
+    </Authorized>
+    <NotAuthorized>
+        <p><a href="account/register">Зарегистрируйтесь</a> или <a href="account/login">войдите</a>.</p>
+    </NotAuthorized>
+</AuthorizeView>
