@@ -58,6 +58,7 @@ if (!string.IsNullOrWhiteSpace(keysPath))
 
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
 
+builder.Services.AddScoped<TeamProject.Services.WorkoutRulesService>();
 var app = builder.Build();
 
 // ---------- 2. Подготовка базы данных ----------
