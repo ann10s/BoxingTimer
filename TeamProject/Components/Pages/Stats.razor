@@ -1,83 +1,465 @@
 ﻿@page "/stats"
+@rendermode InteractiveServer
 @using Microsoft.EntityFrameworkCore
 @using TeamProject.Data
+@using TeamProject.Services
 @inject IDbContextFactory<AppDbContext> DbFactory
 
-<PageTitle>Статистика</PageTitle>
-<h1>Статистика</h1>
+<PageTitle>Профили и история</PageTitle>
 
-<h2>1. Готовые пресеты</h2>
-<ul>
-    @foreach (var p in presets)
-    {
-        <li>[@p.WorkoutType] @p.Title — @p.RoundsCount раундов (@p.WorkSeconds с / @p.RestSeconds с)</li>
-    }
-</ul>
+<div class="page-heading compact-heading">
+    <div>
+        <span class="eyebrow">АРХИВ СЕКЦИИ // 03</span>
+        <h1>Профили<br /><span>и история.</span></h1>
+        <p class="page-intro">Сохранённые ритмы для следующего раунда и журнал уже выполненных тренировок.</p>
+    </div>
+    <div class="heading-index">03<span>/03</span></div>
+</div>
 
-<h2>2. Параметры профиля (id = 1)</h2>
-@if (selectedProfile is not null)
+@if (!string.IsNullOrWhiteSpace(statusMessage))
 {
-    <p>@selectedProfile.Title: @selectedProfile.RoundsCount раундов, работа @selectedProfile.WorkSeconds с, отдых @selectedProfile.RestSeconds с</p>
+    <div class="alert alert-success" role="status">@statusMessage</div>
 }
-else
+@if (!string.IsNullOrWhiteSpace(errorMessage))
 {
-    <p>Профиль не найден</p>
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
 }
 
-<h2>3. История тренировок</h2>
-<ol>
-    @foreach (var h in history)
-    {
-        <li>[@h.WorkoutType] @h.ProfileName — выполнено @h.CompletedRounds из @h.PlannedRounds (@h.FinishedAt.ToLocalTime())</li>
-    }
-</ol>
+<div class="archive-layout">
+    <section class="archive-main" aria-labelledby="profiles-title">
+        <div class="section-bar">
+            <div><span class="section-kicker">СОХРАНЁННЫЕ РИТМЫ</span><h2 id="profiles-title">Профили</h2></div>
+            <button class="button button-small button-primary" type="button" @onclick="StartCreateProfile">+ СОЗДАТЬ ПРОФИЛЬ</button>
+        </div>
+
+        @if (profileEditorOpen)
+        {
+            <div class="editor-panel" id="profile-editor">
+                <div class="editor-heading"><div><span class="section-kicker">@(profileForm.Id == 0 ? "НОВАЯ ЗАПИСЬ" : "РЕДАКТИРОВАНИЕ")</span><h2>@(profileForm.Id == 0 ? "Создать профиль" : "Изменить профиль")</h2></div><button class="text-button" type="button" @onclick="CloseProfileEditor">ЗАКРЫТЬ ×</button></div>
+                <EditForm Model="profileForm" OnValidSubmit="SaveProfileAsync">
+                    <div class="editor-fields">
+                        <label class="tactical-field"><span>Название профиля</span><InputText @bind-Value="profileForm.Title" class="form-control" /></label>
+                        <label class="tactical-field"><span>Тип тренировки</span><InputSelect @bind-Value="profileForm.TypeId" class="form-control"><option value="0">Выберите тип</option>
+                            @foreach (var type in workoutTypes)
+                            {
+                                <option value="@type.Id">@type.Name</option>
+                            }
+                        </InputSelect></label>
+                        <label class="tactical-field"><span>Количество раундов</span><InputNumber @bind-Value="profileForm.RoundsCount" class="form-control" /></label>
+                        <label class="tactical-field"><span>Работа, секунд</span><InputNumber @bind-Value="profileForm.WorkSeconds" class="form-control" /></label>
+                        <label class="tactical-field"><span>Отдых, секунд</span><InputNumber @bind-Value="profileForm.RestSeconds" class="form-control" /></label>
+                        <label class="check-field"><InputCheckbox @bind-Value="profileForm.IsPreset" /> <span>Показывать как готовый пресет</span></label>
+                    </div>
+                    <div class="editor-actions"><button class="button button-primary" type="submit">СОХРАНИТЬ ПРОФИЛЬ</button><button class="button button-ghost" type="button" @onclick="CloseProfileEditor">ОТМЕНА</button></div>
+                </EditForm>
+            </div>
+        }
+
+        <div class="profile-grid">
+            @if (profiles.Count == 0)
+            {
+                <div class="empty-state">Профили пока не загружены.</div>
+            }
+            else
+            {
+                @foreach (var p in profiles)
+                {
+                    <article class="profile-card @(selectedProfileId == p.Id ? "is-selected" : "")">
+                        <div class="profile-card-top"><span class="profile-type">@p.WorkoutType.ToUpperInvariant()</span><span class="card-index">@p.Id.ToString("D2")</span></div>
+                        <h3>@p.Title</h3>
+                        <div class="profile-metrics"><div><strong>@p.RoundsCount</strong><span>РАУНДОВ</span></div><div><strong>@FormatSeconds(p.WorkSeconds)</strong><span>РАБОТА</span></div><div><strong>@FormatSeconds(p.RestSeconds)</strong><span>ОТДЫХ</span></div></div>
+                        <div class="card-actions"><button class="action-link" type="button" @onclick="() => SelectProfile(p.Id)">ПРОСМОТР <span>→</span></button><button type="button" class="icon-action" @onclick="() => StartEditProfile(p.Id)">ИЗМЕНИТЬ</button><button type="button" class="icon-action danger" @onclick="() => AskDeleteProfile(p)">УДАЛИТЬ</button></div>
+                    </article>
+                }
+            }
+        </div>
+
+        <div class="section-bar history-bar"><div><span class="section-kicker">ЖУРНАЛ ТРЕНИРОВОК</span><h2>История</h2></div><button class="button button-small button-ochre" type="button" @onclick="StartCreateHistory" disabled="@(profiles.Count == 0)">+ ДОБАВИТЬ ЗАПИСЬ</button></div>
+        <div class="history-table-wrap">
+            @if (history.Count == 0)
+            {
+                <div class="empty-state">Завершённые тренировки появятся здесь.</div>
+            }
+            else
+            {
+                <table class="history-table"><thead><tr><th>Дата</th><th>Профиль</th><th>Раунды</th><th>Статус</th><th>Действия</th></tr></thead><tbody>
+                @foreach (var h in history)
+                {
+                    <tr class="@(selectedHistoryId == h.Id ? "is-selected" : "")"><td class="date-cell">@h.FinishedAt.ToLocalTime().ToString("dd MMM yyyy")<small>@h.FinishedAt.ToLocalTime().ToString("HH:mm")</small></td><td><button class="table-link" type="button" @onclick="() => SelectHistory(h.Id)"><strong>@h.ProfileName</strong><small>@h.WorkoutType</small></button></td><td><span class="round-result">@h.CompletedRounds / @h.PlannedRounds</span></td><td><span class="history-status">ЗАВЕРШЕНО</span></td><td><button class="table-action" type="button" @onclick="() => StartEditHistory(h.Id)">ИЗМЕНИТЬ</button><button class="table-action danger" type="button" @onclick="() => AskDeleteHistory(h)">УДАЛИТЬ</button></td></tr>
+                }
+                </tbody></table>
+            }
+        </div>
+
+        @if (historyEditorOpen)
+        {
+            <div class="editor-panel history-editor" id="history-editor">
+                <div class="editor-heading"><div><span class="section-kicker">@(historyForm.Id == 0 ? "НОВАЯ ЗАПИСЬ" : "РЕДАКТИРОВАНИЕ")</span><h2>@(historyForm.Id == 0 ? "Добавить тренировку" : "Изменить тренировку")</h2></div><button class="text-button" type="button" @onclick="CloseHistoryEditor">ЗАКРЫТЬ ×</button></div>
+                <EditForm Model="historyForm" OnValidSubmit="SaveHistoryAsync">
+                    <div class="editor-fields history-editor-fields">
+                        <label class="tactical-field"><span>Профиль</span><InputSelect @bind-Value="historyForm.ProfileId" class="form-control">
+                            @foreach (var p in profiles)
+                            {
+                                <option value="@p.Id">@p.Title</option>
+                            }
+                        </InputSelect></label>
+                        <label class="tactical-field"><span>Выполнено раундов</span><InputNumber @bind-Value="historyForm.CompletedRounds" class="form-control" /></label>
+                        <label class="tactical-field"><span>Дата и время</span><InputDate @bind-Value="historyForm.FinishedAt" class="form-control" /></label>
+                    </div>
+                    <div class="editor-actions"><button class="button button-primary" type="submit">СОХРАНИТЬ ЗАПИСЬ</button><button class="button button-ghost" type="button" @onclick="CloseHistoryEditor">ОТМЕНА</button></div>
+                </EditForm>
+            </div>
+        }
+    </section>
+
+    <aside class="archive-side">
+        <div class="side-card selected-profile-card">
+            <span class="section-kicker">ПРОСМОТР ПРОФИЛЯ</span>
+            @if (selectedProfile is not null)
+            {
+                <h2>@selectedProfile.Title</h2><div class="side-profile-meta"><span>ТИП <strong>@selectedProfile.WorkoutType</strong></span><span>РАУНДОВ <strong>@selectedProfile.RoundsCount</strong></span><span>РАБОТА <strong>@FormatSeconds(selectedProfile.WorkSeconds)</strong></span><span>ОТДЫХ <strong>@FormatSeconds(selectedProfile.RestSeconds)</strong></span></div><a class="button button-primary full-button" href="/#setup">НАСТРОИТЬ И ЗАПУСТИТЬ →</a>
+            }
+            else
+            {
+                <p class="empty-copy">Выберите профиль для просмотра.</p>
+            }
+        </div>
+        @if (selectedHistory is not null)
+        {
+            <div class="side-card history-detail-card"><span class="section-kicker">ПРОСМОТР ЗАПИСИ</span><h2>@selectedHistory.ProfileName</h2><p>@selectedHistory.FinishedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</p><div class="detail-result"><strong>@selectedHistory.CompletedRounds</strong><span>ИЗ @selectedHistory.PlannedRounds РАУНДОВ</span></div></div>
+        }
+        @if (pendingDeleteProfile is not null)
+        {
+            <div class="delete-confirmation" role="alert"><span class="warning-mark">!</span><div><strong>Удалить профиль?</strong><p>«@pendingDeleteProfile.Title» будет удалён. Историю сначала нужно удалить отдельно.</p><div class="confirm-actions"><button class="button button-danger" type="button" @onclick="ConfirmDeleteProfileAsync">УДАЛИТЬ</button><button class="button button-ghost" type="button" @onclick="CancelDelete">ОТМЕНА</button></div></div></div>
+        }
+        @if (pendingDeleteHistory is not null)
+        {
+            <div class="delete-confirmation" role="alert"><span class="warning-mark">!</span><div><strong>Удалить запись?</strong><p>Запись тренировки от @pendingDeleteHistory.FinishedAt.ToLocalTime().ToString("dd.MM.yyyy") будет удалена.</p><div class="confirm-actions"><button class="button button-danger" type="button" @onclick="ConfirmDeleteHistoryAsync">УДАЛИТЬ</button><button class="button button-ghost" type="button" @onclick="CancelDelete">ОТМЕНА</button></div></div></div>
+        }
+        <div class="archive-stamp">ТЕМП<br /><strong>ВЫДЕРЖКА</strong><small>BOXING TIMER / FIELD NOTES</small></div>
+    </aside>
+</div>
 
 @code {
-    private record PresetItem(int Id, string WorkoutType, string Title, int RoundsCount, int WorkSeconds, int RestSeconds);
-    private record ProfileItem(string Title, int RoundsCount, int WorkSeconds, int RestSeconds);
-    private record HistoryItem(int Id, string WorkoutType, string ProfileName, int CompletedRounds, int PlannedRounds, DateTime FinishedAt);
+    private sealed class ProfileForm
+    {
+        public int Id { get; set; }
+        public int TypeId { get; set; }
+        public string Title { get; set; } = "";
+        public int RoundsCount { get; set; } = 3;
+        public int WorkSeconds { get; set; } = 180;
+        public int RestSeconds { get; set; } = 60;
+        public bool IsPreset { get; set; }
+    }
 
-    private List<PresetItem> presets = [];
-    private ProfileItem? selectedProfile;
+    private sealed class HistoryForm
+    {
+        public int Id { get; set; }
+        public int ProfileId { get; set; }
+        public int CompletedRounds { get; set; } = 1;
+        public DateTime FinishedAt { get; set; } = DateTime.Now;
+    }
+
+    private sealed record TypeItem(int Id, string Name);
+    private sealed record ProfileItem(int Id, string WorkoutType, string Title, int RoundsCount, int WorkSeconds, int RestSeconds, bool IsPreset);
+    private sealed record HistoryItem(int Id, string WorkoutType, string ProfileName, int CompletedRounds, int PlannedRounds, DateTime FinishedAt);
+
+    private sealed class TrainingService(IDbContextFactory<AppDbContext> factory)
+    {
+        public async Task<List<TypeItem>> LoadTypesAsync()
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            return await db.WorkoutTypes.OrderBy(t => t.Name).Select(t => new TypeItem(t.Id, t.Name)).ToListAsync();
+        }
+
+        public async Task<List<ProfileItem>> LoadProfilesAsync()
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            return await db.WorkoutProfiles.OrderBy(p => p.Title).Select(p => new ProfileItem(p.Id, p.Type.Name, p.Title, p.RoundsCount, p.WorkSeconds, p.RestSeconds, p.IsPreset)).ToListAsync();
+        }
+
+        public async Task<List<HistoryItem>> LoadHistoryAsync()
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            return await db.WorkoutHistory.OrderByDescending(h => h.FinishedAt).Select(h => new HistoryItem(h.Id, h.Profile.Type.Name, h.Profile.Title, h.CompletedRounds, h.Profile.RoundsCount, h.FinishedAt)).ToListAsync();
+        }
+
+        public async Task<int> SaveProfileAsync(ProfileForm form)
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            WorkoutProfile profile;
+            if (form.Id == 0)
+            {
+                profile = new WorkoutProfile();
+                db.WorkoutProfiles.Add(profile);
+            }
+            else
+            {
+                profile = await db.WorkoutProfiles.FirstOrDefaultAsync(p => p.Id == form.Id) ?? throw new InvalidOperationException("Профиль не найден.");
+            }
+
+            profile.TypeId = form.TypeId;
+            profile.Title = form.Title.Trim();
+            profile.RoundsCount = form.RoundsCount;
+            profile.WorkSeconds = form.WorkSeconds;
+            profile.RestSeconds = form.RestSeconds;
+            profile.IsPreset = form.IsPreset;
+            await db.SaveChangesAsync();
+            return profile.Id;
+        }
+
+        public async Task<bool> ProfileHasHistoryAsync(int profileId)
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            return await db.WorkoutHistory.AnyAsync(h => h.ProfileId == profileId);
+        }
+
+        public async Task DeleteProfileAsync(int profileId)
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            var profile = await db.WorkoutProfiles.FirstOrDefaultAsync(p => p.Id == profileId) ?? throw new InvalidOperationException("Профиль не найден.");
+            db.WorkoutProfiles.Remove(profile);
+            await db.SaveChangesAsync();
+        }
+
+        public async Task<int> SaveHistoryAsync(HistoryForm form)
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            WorkoutHistory history;
+            if (form.Id == 0)
+            {
+                history = new WorkoutHistory();
+                db.WorkoutHistory.Add(history);
+            }
+            else
+            {
+                history = await db.WorkoutHistory.FirstOrDefaultAsync(h => h.Id == form.Id) ?? throw new InvalidOperationException("Запись истории не найдена.");
+            }
+
+            history.ProfileId = form.ProfileId;
+            history.CompletedRounds = form.CompletedRounds;
+            history.FinishedAt = form.FinishedAt.ToUniversalTime();
+            await db.SaveChangesAsync();
+            return history.Id;
+        }
+
+        public async Task DeleteHistoryAsync(int historyId)
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            var history = await db.WorkoutHistory.FirstOrDefaultAsync(h => h.Id == historyId) ?? throw new InvalidOperationException("Запись истории не найдена.");
+            db.WorkoutHistory.Remove(history);
+            await db.SaveChangesAsync();
+        }
+
+        public static string? ValidateProfile(string title, int rounds, int workSeconds, int restSeconds, int typeId)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return "Введите название профиля.";
+            if (typeId <= 0) return "Выберите тип тренировки.";
+            if (rounds is < 1 or > 99) return "Количество раундов должно быть от 1 до 99.";
+            if (workSeconds <= 0) return "Рабочее время должно быть больше нуля.";
+            if (restSeconds < 0) return "Время отдыха не может быть отрицательным.";
+            return null;
+        }
+
+        public static string? ValidateHistory(int profileId, int completedRounds, int plannedRounds)
+        {
+            if (profileId <= 0) return "Выберите профиль тренировки.";
+            if (completedRounds <= 0) return "Количество выполненных раундов должно быть больше нуля.";
+            if (plannedRounds <= 0 || completedRounds > plannedRounds) return "Выполненные раунды не могут превышать план профиля.";
+            return null;
+        }
+    }
+
+    private TrainingService service = null!;
+    private List<TypeItem> workoutTypes = [];
+    private List<ProfileItem> profiles = [];
     private List<HistoryItem> history = [];
+    private ProfileItem? selectedProfile;
+    private HistoryItem? selectedHistory;
+    private ProfileForm profileForm = new();
+    private HistoryForm historyForm = new();
+    private ProfileItem? pendingDeleteProfile;
+    private HistoryItem? pendingDeleteHistory;
+    private int? selectedProfileId;
+    private int? selectedHistoryId;
+    private bool profileEditorOpen;
+    private bool historyEditorOpen;
+    private string? statusMessage;
+    private string? errorMessage;
 
     protected override async Task OnInitializedAsync()
     {
-        await using var db = await DbFactory.CreateDbContextAsync();
-
-        // 1. Список готовых пресетов с названием типа тренировки
-        presets = await db.WorkoutProfiles
-            .Where(p => p.IsPreset)
-            .OrderBy(p => p.Id)
-            .Select(p => new PresetItem(
-                p.Id,
-                p.Type.Name,
-                p.Title,
-                p.RoundsCount,
-                p.WorkSeconds,
-                p.RestSeconds))
-            .ToListAsync();
-
-        // 2. Параметры выбранного профиля (id = 1)
-        selectedProfile = await db.WorkoutProfiles
-            .Where(p => p.Id == 1)
-            .Select(p => new ProfileItem(
-                p.Title,
-                p.RoundsCount,
-                p.WorkSeconds,
-                p.RestSeconds))
-            .FirstOrDefaultAsync();
-
-        // 3. История завершённых тренировок от новых к старым
-        history = await db.WorkoutHistory
-            .OrderByDescending(h => h.FinishedAt)
-            .Select(h => new HistoryItem(
-                h.Id,
-                h.Profile.Type.Name,
-                h.Profile.Title,
-                h.CompletedRounds,
-                h.Profile.RoundsCount,
-                h.FinishedAt))
-            .ToListAsync();
+        service = new TrainingService(DbFactory);
+        await ReloadAsync();
     }
+
+    private async Task ReloadAsync()
+    {
+        workoutTypes = await service.LoadTypesAsync();
+        profiles = await service.LoadProfilesAsync();
+        history = await service.LoadHistoryAsync();
+        selectedProfile = selectedProfileId.HasValue ? profiles.FirstOrDefault(p => p.Id == selectedProfileId.Value) : profiles.FirstOrDefault();
+        selectedHistory = selectedHistoryId.HasValue ? history.FirstOrDefault(h => h.Id == selectedHistoryId.Value) : history.FirstOrDefault();
+    }
+
+    private void StartCreateProfile()
+    {
+        ClearMessages();
+        profileForm = new ProfileForm { TypeId = workoutTypes.FirstOrDefault()?.Id ?? 0 };
+        profileEditorOpen = true;
+        historyEditorOpen = false;
+    }
+
+    private async Task StartEditProfile(int profileId)
+    {
+        ClearMessages();
+        var profile = profiles.FirstOrDefault(p => p.Id == profileId);
+        if (profile is null) return;
+        profileForm = new ProfileForm { Id = profile.Id, TypeId = workoutTypes.FirstOrDefault(t => t.Name == profile.WorkoutType)?.Id ?? 0, Title = profile.Title, RoundsCount = profile.RoundsCount, WorkSeconds = profile.WorkSeconds, RestSeconds = profile.RestSeconds, IsPreset = profile.IsPreset };
+        profileEditorOpen = true;
+        historyEditorOpen = false;
+        selectedProfileId = profileId;
+        selectedProfile = profile;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void CloseProfileEditor() => profileEditorOpen = false;
+
+    private async Task SaveProfileAsync()
+    {
+        ClearMessages();
+        var validationError = WorkoutRulesService.ValidateProfile(profileForm.Title, profileForm.RoundsCount, profileForm.WorkSeconds, profileForm.RestSeconds, profileForm.TypeId);
+        if (validationError is not null) { errorMessage = validationError; return; }
+        try
+        {
+            selectedProfileId = await service.SaveProfileAsync(profileForm);
+            profileEditorOpen = false;
+            statusMessage = "Профиль сохранён.";
+            await ReloadAsync();
+        }
+        catch (DbUpdateException)
+        {
+            errorMessage = "Профиль с таким названием уже существует или данные не прошли проверку базы.";
+        }
+    }
+
+    private void SelectProfile(int profileId)
+    {
+        selectedProfileId = profileId;
+        selectedProfile = profiles.FirstOrDefault(p => p.Id == profileId);
+    }
+
+    private void AskDeleteProfile(ProfileItem profile)
+    {
+        ClearMessages();
+        pendingDeleteProfile = profile;
+        pendingDeleteHistory = null;
+    }
+
+    private async Task ConfirmDeleteProfileAsync()
+    {
+        if (pendingDeleteProfile is null) return;
+        var profile = pendingDeleteProfile;
+        pendingDeleteProfile = null;
+        if (await service.ProfileHasHistoryAsync(profile.Id))
+        {
+            errorMessage = "Профиль нельзя удалить, пока у него есть записи истории. Удалите их сначала.";
+            return;
+        }
+        try
+        {
+            await service.DeleteProfileAsync(profile.Id);
+            selectedProfileId = null;
+            statusMessage = "Профиль удалён.";
+            await ReloadAsync();
+        }
+        catch (InvalidOperationException ex) { errorMessage = ex.Message; }
+    }
+
+    private void StartCreateHistory()
+    {
+        if (profiles.Count == 0) return;
+        ClearMessages();
+        historyForm = new HistoryForm { ProfileId = selectedProfileId ?? profiles[0].Id, FinishedAt = DateTime.Now };
+        historyEditorOpen = true;
+        profileEditorOpen = false;
+    }
+
+    private async Task StartEditHistory(int historyId)
+    {
+        ClearMessages();
+        var item = history.FirstOrDefault(h => h.Id == historyId);
+        if (item is null) return;
+        var profile = profiles.FirstOrDefault(p => p.Title == item.ProfileName);
+        historyForm = new HistoryForm { Id = item.Id, ProfileId = profile?.Id ?? 0, CompletedRounds = item.CompletedRounds, FinishedAt = item.FinishedAt.ToLocalTime() };
+        historyEditorOpen = true;
+        profileEditorOpen = false;
+        selectedHistoryId = historyId;
+        selectedHistory = item;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void CloseHistoryEditor() => historyEditorOpen = false;
+
+    private async Task SaveHistoryAsync()
+    {
+        ClearMessages();
+        var profile = profiles.FirstOrDefault(p => p.Id == historyForm.ProfileId);
+        var validationError = WorkoutRulesService.ValidateHistory(historyForm.ProfileId, historyForm.CompletedRounds, profile?.RoundsCount ?? 0);
+        if (validationError is not null) { errorMessage = validationError; return; }
+        try
+        {
+            selectedHistoryId = await service.SaveHistoryAsync(historyForm);
+            historyEditorOpen = false;
+            statusMessage = "Запись истории сохранена.";
+            await ReloadAsync();
+        }
+        catch (DbUpdateException)
+        {
+            errorMessage = "Запись не удалось сохранить. Проверьте выбранный профиль и дату.";
+        }
+    }
+
+    private void SelectHistory(int historyId)
+    {
+        selectedHistoryId = historyId;
+        selectedHistory = history.FirstOrDefault(h => h.Id == historyId);
+    }
+
+    private void AskDeleteHistory(HistoryItem item)
+    {
+        ClearMessages();
+        pendingDeleteHistory = item;
+        pendingDeleteProfile = null;
+    }
+
+    private async Task ConfirmDeleteHistoryAsync()
+    {
+        if (pendingDeleteHistory is null) return;
+        var historyItem = pendingDeleteHistory;
+        pendingDeleteHistory = null;
+        try
+        {
+            await service.DeleteHistoryAsync(historyItem.Id);
+            selectedHistoryId = null;
+            statusMessage = "Запись истории удалена.";
+            await ReloadAsync();
+        }
+        catch (InvalidOperationException ex) { errorMessage = ex.Message; }
+    }
+
+    private void CancelDelete()
+    {
+        pendingDeleteProfile = null;
+        pendingDeleteHistory = null;
+    }
+
+    private void ClearMessages()
+    {
+        statusMessage = null;
+        errorMessage = null;
+    }
+
+    private static string FormatSeconds(int seconds) => seconds >= 60 ? $"{seconds / 60}:{seconds % 60:D2}" : $"{seconds} сек";
+
 }

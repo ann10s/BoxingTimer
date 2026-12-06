@@ -1,16 +1,279 @@
 @page "/"
+@rendermode InteractiveServer
+@implements IDisposable
+@using TeamProject.Services
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
 
-<PageTitle>Наш проект</PageTitle>
 
-@* TODO (урок 1): название проекта, проблема в одном предложении, для кого он *@
-<h1>Название нашего проекта</h1>
-<p class="lead">Какую проблему решает и для кого.</p>
+<PageTitle>Ринг — интервальный таймер</PageTitle>
 
-<AuthorizeView>
-    <Authorized>
-        <p>Вы вошли как <b>@context.User.Identity?.Name</b>.</p>
-    </Authorized>
-    <NotAuthorized>
-        <p><a href="account/register">Зарегистрируйтесь</a> или <a href="account/login">войдите</a>.</p>
-    </NotAuthorized>
-</AuthorizeView>
+<div class="page-heading">
+    <div>
+        <span class="eyebrow">СПОРТИВНАЯ СЕКЦИЯ // @(showTimer ? "02" : "01")</span>
+        <h1>Тренировка начинается<br /><span>с первого сигнала.</span></h1>
+        <p class="page-intro">Настройте рабочий ритм и держите темп. Никаких отвлечений — только раунд, дыхание и движение.</p>
+    </div>
+    <div class="heading-stamp" aria-label="Слоган школы">
+        <span>СИЛА</span>
+        <strong>В<br />ДВИЖЕНИИ</strong>
+    </div>
+</div>
+
+<div class="training-layout">
+    <aside class="section-rail" aria-label="Разделы тренировки">
+        <div class="rail-mark">Р<br />И<br />Н<br />Г</div>
+        <a class="rail-item @(!showTimer ? "active" : "")" href="#setup" @onclick="ResetWorkout"><span>01</span> НАСТРОЙКА</a>
+        <a class="rail-item @(showTimer ? "active" : "")" href="#timer" @onclick="StartWorkout"><span>02</span> ТАЙМЕР</a>
+        <a class="rail-item" href="stats"><span>03</span> ПРОФИЛИ</a>
+        <div class="rail-rule"></div>
+        <span class="rail-caption">СЕКЦИЯ<br />ИНТЕРВАЛОВ</span>
+    </aside>
+
+    @if (!showTimer)
+    {
+        <section class="control-panel" id="setup" aria-labelledby="setup-title">
+            <div class="panel-topline">
+                <div>
+                    <span class="section-kicker">ПОДГОТОВКА // @DateTime.Now.ToString("dd.MM.yyyy")</span>
+                    <h2 id="setup-title">Настройка тренировки</h2>
+                </div>
+                <span class="status-chip"><span class="status-dot"></span> ГОТОВ К СТАРТУ</span>
+            </div>
+
+            <div class="panel-grid">
+                <div class="configuration-block">
+                    <div style="display: flex; gap: 10px; margin-bottom: 16px;">
+                        <button type="button" class="button @(sportType == "Бокс" ? "button-primary" : "button-ghost")" @onclick='() => sportType = "Бокс"'>БОКС</button>
+                        <button type="button" class="button @(sportType == "Скакалка" ? "button-ochre" : "button-ghost")" @onclick='() => sportType = "Скакалка"'>СКАКАЛКА</button>
+                    </div>
+                    <div class="field-grid">
+                        <label class="tactical-field">
+                            <span>Количество раундов</span>
+                            <strong>РАУНДЫ</strong>
+                            <InputNumber @bind-Value="rounds" class="tactical-input" min="1" max="99" />
+                        </label>
+                        <label class="tactical-field">
+                            <span>Длительность работы</span>
+                            <strong>РАБОТА / СЕК</strong>
+                            <InputNumber @bind-Value="workSeconds" class="tactical-input" min="5" max="3600" />
+                        </label>
+                        <label class="tactical-field">
+                            <span>Длительность отдыха</span>
+                            <strong>ОТДЫХ / СЕК</strong>
+                            <InputNumber @bind-Value="restSeconds" class="tactical-input" min="0" max="3600" />
+                        </label>
+                    </div>
+
+                    <div class="sound-row">
+                        <div>
+                            <span class="field-label">Звуковые сигналы</span>
+                            <p>Сигнал в начале и конце каждой фазы</p>
+                        </div>
+                        <button type="button" class="switch @(soundEnabled ? "is-on" : "")" @onclick="() => soundEnabled = !soundEnabled" aria-label="Переключить звук">
+                            <span></span>
+                        </button>
+
+                    </div>
+                </div>
+
+                <div class="preset-block">
+                    <div class="subsection-heading">
+                        <span class="section-kicker">БЫСТРЫЙ ВЫБОР</span>
+                        <span class="muted-code">PRESETS / 02</span>
+                    </div>
+                    <button class="preset-card @(presetName == "Бокс 3 × 3" ? "selected" : "")" type="button" @onclick='() => ApplyPreset(3, 180, 60, "Бокс", "Бокс 3 × 3")'>
+                        <span class="preset-icon">BX</span>
+                        <span><strong>Бокс 3 × 3</strong><small>3 раунда / 3 минуты</small></span>
+                        <span class="preset-arrow">↗</span>
+                    </button>
+                    <button class="preset-card @(presetName == "Скакалка 10 × 2" ? "selected" : "")" type="button" @onclick='() => ApplyPreset(10, 120, 30, "Скакалка", "Скакалка 10 × 2")'>
+                        <span class="preset-icon ochre">JR</span>
+                        <span><strong>Скакалка 10 × 2</strong><small>10 подходов / 2 минуты</small></span>
+                        <span class="preset-arrow">↗</span>
+                    </button>
+                    <div class="preset-note">Выберите готовый ритм или задайте свой.</div>
+                </div>
+            </div>
+
+            <div class="panel-footer">
+                <div class="session-summary"><span>ОБЩАЯ ДЛИТЕЛЬНОСТЬ</span><strong>@FormatDuration(TotalSessionSeconds)</strong></div>
+                <button class="button button-primary button-start" type="button" @onclick="StartWorkout"><span>СТАРТ ТРЕНИРОВКИ</span><b>→</b></button>
+            </div>
+        </section>
+    }
+    else
+    {
+        <section class="timer-panel" id="timer" aria-labelledby="timer-title">
+            <div class="timer-topline">
+                <div>
+                    <span class="section-kicker">СПОРТИВНАЯ СЕКЦИЯ // 02</span>
+                    <h2 id="timer-title">@sportType</h2>
+                </div>
+                <button class="text-button" type="button" @onclick="ResetWorkout">← К НАСТРОЙКЕ</button>
+            </div>
+
+            <div class="timer-stage @PhaseToneClass">
+                <div class="phase-badge">@PhaseLabel</div>
+                <div class="countdown" aria-live="polite">@FormatDuration(remainingSeconds)</div>
+                <div class="round-label">РАУНД <strong>@currentRound</strong> ИЗ <strong>@rounds</strong></div>
+                <div class="industrial-progress" role="progressbar" aria-valuenow="@ProgressPercent" aria-valuemin="0" aria-valuemax="100">
+                    <span style="width: @ProgressPercent%"></span>
+                </div>
+                <div class="progress-caption"><span>НАЧАЛО</span><span>@PhaseLabel</span><span>ФИНИШ</span></div>
+            </div>
+
+            <div class="timer-controls">
+                <button class="button button-secondary" type="button" @onclick="PauseWorkout"><span>@(isPaused ? "ПРОДОЛЖИТЬ" : "ПАУЗА")</span><b>@(isPaused ? "▶" : "Ⅱ")</b></button>
+                <button class="button button-ghost" type="button" @onclick="ResetWorkout">СБРОСИТЬ</button>
+                <button class="button button-ochre" type="button" @onclick="SkipPhase">ПРОПУСТИТЬ <b>→</b></button>
+            </div>
+
+            @if (!isRunning && remainingSeconds == 0)
+            {
+                <div class="completion-banner">ТРЕНИРОВКА ЗАВЕРШЕНА // ОТЛИЧНАЯ РАБОТА</div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private int rounds = 3;
+    private int workSeconds = 180;
+    private int restSeconds = 60;
+    private int currentRound = 1;
+    private int remainingSeconds = 180;
+    private bool isRest;
+    private bool isRunning;
+    private bool isPaused;
+    private bool showTimer;
+    private bool soundEnabled = true;
+    private string sportType = "Бокс";
+    private string presetName = "Бокс 3 × 3";
+    private System.Threading.Timer? timer;
+
+    private int TotalSessionSeconds => WorkoutRulesService.CalculateTotalSeconds(rounds, workSeconds, restSeconds);
+    private int CurrentPhaseTotal => isRest ? restSeconds : workSeconds;
+    private int ProgressPercent => CurrentPhaseTotal == 0 ? 0 : Math.Clamp((int)Math.Round((double)(CurrentPhaseTotal - remainingSeconds) / CurrentPhaseTotal * 100), 0, 100);
+    private string PhaseLabel => isRest ? "ОТДЫХ" : "РАБОТА";
+    private string PhaseToneClass => isRest ? "phase-rest" : "phase-work";
+
+    private void ApplyPreset(int presetRounds, int presetWorkSeconds, int presetRestSeconds, string sport, string title) {
+        rounds = presetRounds;
+        workSeconds = presetWorkSeconds;
+        restSeconds = presetRestSeconds;
+        sportType = sport;
+        presetName = title;
+    }
+
+
+    private void StartWorkout()
+    {
+        timer?.Dispose();
+        currentRound = 1;
+        isRest = false;
+        isRunning = true;
+        isPaused = false;
+        showTimer = true;
+        remainingSeconds = workSeconds;
+        PlayBell(isFinish: false);
+        timer = new System.Threading.Timer(_ => _ = InvokeAsync(Tick), null, 1000, 1000);
+    }
+
+    private void PauseWorkout()
+    {
+        if (isRunning)
+        {
+            isPaused = !isPaused;
+        }
+    }
+
+    private void ResetWorkout()
+    {
+        timer?.Dispose();
+        timer = null;
+        currentRound = 1;
+        remainingSeconds = workSeconds;
+        isRest = false;
+        isRunning = false;
+        isPaused = false;
+        showTimer = false;
+    }
+
+    private void SkipPhase()
+    {
+        if (isRunning)
+        {
+            AdvancePhase();
+        }
+    }
+
+    private void Tick()
+    {
+        if (!isRunning || isPaused)
+        {
+            return;
+        }
+
+        if (remainingSeconds > 0)
+        {
+            remainingSeconds--;
+        }
+
+        if (remainingSeconds == 0)
+        {
+            AdvancePhase();
+        }
+
+        StateHasChanged();
+    }
+
+    private void AdvancePhase()
+    {
+        if (isRest)
+        {
+            if (currentRound >= rounds)
+            {
+                isRunning = false;
+                timer?.Dispose();
+                timer = null;
+                PlayBell(isFinish: true);
+                return;
+            }
+
+            currentRound++;
+            isRest = false;
+            remainingSeconds = workSeconds;
+            PlayBell(isFinish: false);
+            return;
+        }
+
+        if (currentRound >= rounds)
+        {
+            isRunning = false;
+            timer?.Dispose();
+            timer = null;
+            PlayBell(isFinish: true);
+            return;
+        }
+
+        isRest = true;
+        remainingSeconds = restSeconds;
+        PlayBell(isFinish: false);
+    }
+
+    private void PlayBell(bool isFinish)
+    {
+        if (soundEnabled)
+        {
+            _ = JS.InvokeVoidAsync("playBoxingBell", isFinish);
+        }
+    }
+
+    private static string FormatDuration(int seconds) => $"{seconds / 60:D2}:{seconds % 60:D2}";
+
+    public void Dispose()
+    {
+        timer?.Dispose();
+    }
+}
