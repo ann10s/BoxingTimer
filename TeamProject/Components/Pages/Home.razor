@@ -4,6 +4,13 @@
 @using TeamProject.Services
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
+@using Microsoft.EntityFrameworkCore
+@using TeamProject.Data
+@inject IDbContextFactory<AppDbContext> DbFactory
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Components.Authorization
+@inject AuthenticationStateProvider AuthStateProvider
+
 
 
 <PageTitle>Ринг — интервальный таймер</PageTitle>
@@ -92,6 +99,19 @@
                         <span><strong>Скакалка 10 × 2</strong><small>10 подходов / 2 минуты</small></span>
                         <span class="preset-arrow">↗</span>
                     </button>
+                    @foreach (var dbPreset in dbPresets)
+                    {
+                        <button class="preset-card @(presetName == dbPreset.Title ? "selected" : "")"
+                                type="button"
+                                @onclick="() => ApplyPreset(dbPreset.RoundsCount, dbPreset.WorkSeconds, dbPreset.RestSeconds, dbPreset.Type.Name, dbPreset.Title, dbPreset.Id)">
+                            <span class="preset-icon">PR</span>
+                            <span>
+                                <strong>@dbPreset.Title</strong>
+                                <small>@dbPreset.RoundsCount раундов / @dbPreset.WorkSeconds сек</small>
+                            </span>
+                            <span class="preset-arrow">↗</span>
+                        </button>
+                    }
                     <div class="preset-note">Выберите готовый ритм или задайте свой.</div>
                 </div>
             </div>
@@ -151,6 +171,23 @@
     private string sportType = "Бокс";
     private string presetName = "Бокс 3 × 3";
     private System.Threading.Timer? timer;
+    private List<WorkoutProfile> dbPresets = [];
+    private int? activeProfileId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        dbPresets = await db.WorkoutProfiles
+            .Include(p => p.Type)
+            .Where(p => p.IsPreset && (p.OwnerId == null || (userId != null && p.OwnerId == userId)))
+            .OrderBy(p => p.Id)
+            .ToListAsync();
+    }
+
+
 
     private int TotalSessionSeconds => WorkoutRulesService.CalculateTotalSeconds(rounds, workSeconds, restSeconds);
     private int CurrentPhaseTotal => isRest ? restSeconds : workSeconds;
@@ -158,13 +195,16 @@
     private string PhaseLabel => isRest ? "ОТДЫХ" : "РАБОТА";
     private string PhaseToneClass => isRest ? "phase-rest" : "phase-work";
 
-    private void ApplyPreset(int presetRounds, int presetWorkSeconds, int presetRestSeconds, string sport, string title) {
+    private void ApplyPreset(int presetRounds, int presetWorkSeconds, int presetRestSeconds, string sport, string title, int? profileId = null)
+    {
         rounds = presetRounds;
         workSeconds = presetWorkSeconds;
         restSeconds = presetRestSeconds;
         sportType = sport;
         presetName = title;
+        activeProfileId = profileId;
     }
+
 
 
     private void StartWorkout()
@@ -238,6 +278,7 @@
                 timer?.Dispose();
                 timer = null;
                 PlayBell(isFinish: true);
+                _ = InvokeAsync(SaveCompletedWorkoutAsync);
                 return;
             }
 
@@ -254,6 +295,7 @@
             timer?.Dispose();
             timer = null;
             PlayBell(isFinish: true);
+            _ = InvokeAsync(SaveCompletedWorkoutAsync);
             return;
         }
 
@@ -261,6 +303,53 @@
         remainingSeconds = restSeconds;
         PlayBell(isFinish: false);
     }
+
+    private async Task SaveCompletedWorkoutAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId)) return; // Гостям не сохраняем
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        int targetProfileId;
+
+        if (activeProfileId.HasValue)
+        {
+            targetProfileId = activeProfileId.Value;
+        }
+        else
+        {
+            // Если запускали вручную без пресета из БД — ищем или создаём профиль пользователя под выбранный спорт
+            var sportTypeEntity = await db.WorkoutTypes.FirstOrDefaultAsync(t => t.Name.ToLower() == sportType.ToLower())
+                                  ?? await db.WorkoutTypes.FirstAsync();
+            var existing = await db.WorkoutProfiles.FirstOrDefaultAsync(p => p.OwnerId == userId && p.Title == $"{sportType} ({rounds}×{workSeconds}с)");
+            if (existing is null)
+            {
+                existing = new WorkoutProfile
+                {
+                    OwnerId = userId,
+                    TypeId = sportTypeEntity.Id,
+                    Title = $"{sportType} ({rounds}×{workSeconds}с)",
+                    RoundsCount = rounds,
+                    WorkSeconds = workSeconds,
+                    RestSeconds = restSeconds,
+                    IsPreset = false
+                };
+                db.WorkoutProfiles.Add(existing);
+                await db.SaveChangesAsync();
+            }
+            targetProfileId = existing.Id;
+        }
+
+        db.WorkoutHistory.Add(new WorkoutHistory
+        {
+            ProfileId = targetProfileId,
+            CompletedRounds = rounds,
+            FinishedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+
 
     private void PlayBell(bool isFinish)
     {

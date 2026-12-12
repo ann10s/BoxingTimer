@@ -4,6 +4,10 @@
 @using TeamProject.Data
 @using TeamProject.Services
 @inject IDbContextFactory<AppDbContext> DbFactory
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Components.Authorization
+@inject AuthenticationStateProvider AuthStateProvider
+
 
 <PageTitle>Профили и история</PageTitle>
 
@@ -15,15 +19,34 @@
     </div>
     <div class="heading-index">03<span>/03</span></div>
 </div>
+<AuthorizeView>
+    <NotAuthorized>
+        <div class="alert alert-warning" role="status" style="border-left: 4px solid #D4A338; background: #1E2226; color: #EAE6DF; padding: 14px 18px; margin-bottom: 20px;">
+            <strong>РЕЖИМ ПРОСМОТРА (ГОСТЬ):</strong> Вы можете просматривать профили и историю тренировок. Чтобы создавать, изменять или удалять записи, <a href="account/login" style="color: #D4A338; text-decoration: underline;">войдите в аккаунт</a>.
+        </div>
+    </NotAuthorized>
+</AuthorizeView>
 
-@if (!string.IsNullOrWhiteSpace(statusMessage))
+@if (!string.IsNullOrWhiteSpace(statusMessage) || !string.IsNullOrWhiteSpace(errorMessage))
 {
-    <div class="alert alert-success" role="status">@statusMessage</div>
+    <div style="position: fixed; bottom: 24px; right: 24px; z-index: 9999; max-width: 420px; display: flex; flex-direction: column; gap: 10px;">
+        @if (!string.IsNullOrWhiteSpace(statusMessage))
+        {
+            <div role="status" style="background: #1E2226; border: 2px solid #D4A338; border-left: 6px solid #D4A338; color: #EAE6DF; padding: 14px 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.8); display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+                <span>@statusMessage</span>
+                <button type="button" @onclick="ClearMessages" style="background: none; border: none; color: #A8A29E; font-size: 18px; cursor: pointer;">×</button>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(errorMessage))
+        {
+            <div role="alert" style="background: #1E2226; border: 2px solid #D32F2F; border-left: 6px solid #D32F2F; color: #EAE6DF; padding: 14px 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.8); display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+                <span><strong>ВНИМАНИЕ:</strong> @errorMessage</span>
+                <button type="button" @onclick="ClearMessages" style="background: none; border: none; color: #A8A29E; font-size: 18px; cursor: pointer;">×</button>
+            </div>
+        }
+    </div>
 }
-@if (!string.IsNullOrWhiteSpace(errorMessage))
-{
-    <div class="alert alert-danger" role="alert">@errorMessage</div>
-}
+
 
 <div class="archive-layout">
     <section class="archive-main" aria-labelledby="profiles-title">
@@ -65,7 +88,7 @@
                 @foreach (var p in profiles)
                 {
                     <article class="profile-card @(selectedProfileId == p.Id ? "is-selected" : "")">
-                        <div class="profile-card-top"><span class="profile-type">@p.WorkoutType.ToUpperInvariant()</span><span class="card-index">@p.Id.ToString("D2")</span></div>
+                        <div class="profile-card-top"><span class="profile-type">@p.WorkoutType.ToUpperInvariant()</span><span class="card-index">@((profiles.IndexOf(p) + 1).ToString("D2"))</span></div>
                         <h3>@p.Title</h3>
                         <div class="profile-metrics"><div><strong>@p.RoundsCount</strong><span>РАУНДОВ</span></div><div><strong>@FormatSeconds(p.WorkSeconds)</strong><span>РАБОТА</span></div><div><strong>@FormatSeconds(p.RestSeconds)</strong><span>ОТДЫХ</span></div></div>
                         <div class="card-actions"><button class="action-link" type="button" @onclick="() => SelectProfile(p.Id)">ПРОСМОТР <span>→</span></button><button type="button" class="icon-action" @onclick="() => StartEditProfile(p.Id)">ИЗМЕНИТЬ</button><button type="button" class="icon-action danger" @onclick="() => AskDeleteProfile(p)">УДАЛИТЬ</button></div>
@@ -161,8 +184,8 @@
     }
 
     private sealed record TypeItem(int Id, string Name);
-    private sealed record ProfileItem(int Id, string WorkoutType, string Title, int RoundsCount, int WorkSeconds, int RestSeconds, bool IsPreset);
-    private sealed record HistoryItem(int Id, string WorkoutType, string ProfileName, int CompletedRounds, int PlannedRounds, DateTime FinishedAt);
+    private sealed record ProfileItem(int Id, string WorkoutType, string Title, int RoundsCount, int WorkSeconds, int RestSeconds, bool IsPreset, string? OwnerId);
+    private sealed record HistoryItem(int Id, string WorkoutType, string ProfileName, int CompletedRounds, int PlannedRounds, DateTime FinishedAt, string? OwnerId);
 
     private sealed class TrainingService(IDbContextFactory<AppDbContext> factory)
     {
@@ -172,30 +195,46 @@
             return await db.WorkoutTypes.OrderBy(t => t.Name).Select(t => new TypeItem(t.Id, t.Name)).ToListAsync();
         }
 
-        public async Task<List<ProfileItem>> LoadProfilesAsync()
+        public async Task<List<ProfileItem>> LoadProfilesAsync(string? userId)
         {
             await using var db = await factory.CreateDbContextAsync();
-            return await db.WorkoutProfiles.OrderBy(p => p.Title).Select(p => new ProfileItem(p.Id, p.Type.Name, p.Title, p.RoundsCount, p.WorkSeconds, p.RestSeconds, p.IsPreset)).ToListAsync();
+            return await db.WorkoutProfiles
+                .Where(p => p.OwnerId == null || (userId != null && p.OwnerId == userId))
+                .OrderBy(p => p.Id)
+                .Select(p => new ProfileItem(p.Id, p.Type.Name, p.Title, p.RoundsCount, p.WorkSeconds, p.RestSeconds, p.IsPreset, p.OwnerId))
+                .ToListAsync();
         }
 
-        public async Task<List<HistoryItem>> LoadHistoryAsync()
+        public async Task<List<HistoryItem>> LoadHistoryAsync(string? userId)
         {
             await using var db = await factory.CreateDbContextAsync();
-            return await db.WorkoutHistory.OrderByDescending(h => h.FinishedAt).Select(h => new HistoryItem(h.Id, h.Profile.Type.Name, h.Profile.Title, h.CompletedRounds, h.Profile.RoundsCount, h.FinishedAt)).ToListAsync();
+            return await db.WorkoutHistory
+                .Where(h => h.Profile.OwnerId == null || (userId != null && h.Profile.OwnerId == userId))
+                .OrderByDescending(h => h.FinishedAt)
+                .Select(h => new HistoryItem(h.Id, h.Profile.Type.Name, h.Profile.Title, h.CompletedRounds, h.Profile.RoundsCount, h.FinishedAt, h.Profile.OwnerId))
+                .ToListAsync();
         }
 
-        public async Task<int> SaveProfileAsync(ProfileForm form)
+
+        public async Task<int> SaveProfileAsync(ProfileForm form, string? userId)
         {
+            if (string.IsNullOrEmpty(userId))
+                throw new UnauthorizedAccessException("Гостям запрещено сохранять профили. Войдите в аккаунт.");
+
             await using var db = await factory.CreateDbContextAsync();
             WorkoutProfile profile;
             if (form.Id == 0)
             {
-                profile = new WorkoutProfile();
+                profile = new WorkoutProfile { OwnerId = userId };
                 db.WorkoutProfiles.Add(profile);
             }
             else
             {
-                profile = await db.WorkoutProfiles.FirstOrDefaultAsync(p => p.Id == form.Id) ?? throw new InvalidOperationException("Профиль не найден.");
+                profile = await db.WorkoutProfiles.FirstOrDefaultAsync(p => p.Id == form.Id)
+                    ?? throw new InvalidOperationException("Профиль не найден.");
+
+                if (profile.OwnerId is not null && profile.OwnerId != userId)
+                    throw new UnauthorizedAccessException("Вы можете изменять только собственные профили.");
             }
 
             profile.TypeId = form.TypeId;
@@ -207,24 +246,40 @@
             await db.SaveChangesAsync();
             return profile.Id;
         }
-
-        public async Task<bool> ProfileHasHistoryAsync(int profileId)
+                public async Task<bool> ProfileHasHistoryAsync(int profileId)
         {
             await using var db = await factory.CreateDbContextAsync();
             return await db.WorkoutHistory.AnyAsync(h => h.ProfileId == profileId);
         }
 
-        public async Task DeleteProfileAsync(int profileId)
+        public async Task DeleteProfileAsync(int profileId, string? userId)
         {
+            if (string.IsNullOrEmpty(userId))
+                throw new UnauthorizedAccessException("Гостям запрещено удалять профили.");
+
             await using var db = await factory.CreateDbContextAsync();
-            var profile = await db.WorkoutProfiles.FirstOrDefaultAsync(p => p.Id == profileId) ?? throw new InvalidOperationException("Профиль не найден.");
+            var profile = await db.WorkoutProfiles.FirstOrDefaultAsync(p => p.Id == profileId)
+                ?? throw new InvalidOperationException("Профиль не найден.");
+
+            if (profile.OwnerId is not null && profile.OwnerId != userId)
+                throw new UnauthorizedAccessException("Вы можете удалять только собственные профили.");
+
             db.WorkoutProfiles.Remove(profile);
             await db.SaveChangesAsync();
         }
 
-        public async Task<int> SaveHistoryAsync(HistoryForm form)
+        public async Task<int> SaveHistoryAsync(HistoryForm form, string? userId)
         {
+            if (string.IsNullOrEmpty(userId))
+                throw new UnauthorizedAccessException("Гостям запрещено добавлять или изменять тренировки.");
+
             await using var db = await factory.CreateDbContextAsync();
+            var targetProfile = await db.WorkoutProfiles.FirstOrDefaultAsync(p => p.Id == form.ProfileId)
+                ?? throw new InvalidOperationException("Профиль не найден.");
+
+            if (targetProfile.OwnerId != userId)
+                throw new UnauthorizedAccessException("Можно добавлять тренировки только к своим профилям.");
+
             WorkoutHistory history;
             if (form.Id == 0)
             {
@@ -233,7 +288,11 @@
             }
             else
             {
-                history = await db.WorkoutHistory.FirstOrDefaultAsync(h => h.Id == form.Id) ?? throw new InvalidOperationException("Запись истории не найдена.");
+                history = await db.WorkoutHistory.Include(h => h.Profile).FirstOrDefaultAsync(h => h.Id == form.Id)
+                    ?? throw new InvalidOperationException("Запись истории не найдена.");
+
+                if (history.Profile.OwnerId != userId)
+                    throw new UnauthorizedAccessException("Вы можете изменять только свои записи истории.");
             }
 
             history.ProfileId = form.ProfileId;
@@ -243,34 +302,25 @@
             return history.Id;
         }
 
-        public async Task DeleteHistoryAsync(int historyId)
+        public async Task DeleteHistoryAsync(int historyId, string? userId)
         {
+            if (string.IsNullOrEmpty(userId))
+                throw new UnauthorizedAccessException("Гостям запрещено удалять записи истории.");
+
             await using var db = await factory.CreateDbContextAsync();
-            var history = await db.WorkoutHistory.FirstOrDefaultAsync(h => h.Id == historyId) ?? throw new InvalidOperationException("Запись истории не найдена.");
+            var history = await db.WorkoutHistory.Include(h => h.Profile).FirstOrDefaultAsync(h => h.Id == historyId)
+                ?? throw new InvalidOperationException("Запись истории не найдена.");
+
+            if (history.Profile.OwnerId != userId)
+                throw new UnauthorizedAccessException("Вы можете удалять только свои записи истории.");
+
             db.WorkoutHistory.Remove(history);
             await db.SaveChangesAsync();
-        }
-
-        public static string? ValidateProfile(string title, int rounds, int workSeconds, int restSeconds, int typeId)
-        {
-            if (string.IsNullOrWhiteSpace(title)) return "Введите название профиля.";
-            if (typeId <= 0) return "Выберите тип тренировки.";
-            if (rounds is < 1 or > 99) return "Количество раундов должно быть от 1 до 99.";
-            if (workSeconds <= 0) return "Рабочее время должно быть больше нуля.";
-            if (restSeconds < 0) return "Время отдыха не может быть отрицательным.";
-            return null;
-        }
-
-        public static string? ValidateHistory(int profileId, int completedRounds, int plannedRounds)
-        {
-            if (profileId <= 0) return "Выберите профиль тренировки.";
-            if (completedRounds <= 0) return "Количество выполненных раундов должно быть больше нуля.";
-            if (plannedRounds <= 0 || completedRounds > plannedRounds) return "Выполненные раунды не могут превышать план профиля.";
-            return null;
         }
     }
 
     private TrainingService service = null!;
+    private string? currentUserId;
     private List<TypeItem> workoutTypes = [];
     private List<ProfileItem> profiles = [];
     private List<HistoryItem> history = [];
@@ -289,6 +339,8 @@
 
     protected override async Task OnInitializedAsync()
     {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        currentUserId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
         service = new TrainingService(DbFactory);
         await ReloadAsync();
     }
@@ -296,15 +348,26 @@
     private async Task ReloadAsync()
     {
         workoutTypes = await service.LoadTypesAsync();
-        profiles = await service.LoadProfilesAsync();
-        history = await service.LoadHistoryAsync();
+        profiles = await service.LoadProfilesAsync(currentUserId);
+        history = await service.LoadHistoryAsync(currentUserId);
         selectedProfile = selectedProfileId.HasValue ? profiles.FirstOrDefault(p => p.Id == selectedProfileId.Value) : profiles.FirstOrDefault();
         selectedHistory = selectedHistoryId.HasValue ? history.FirstOrDefault(h => h.Id == selectedHistoryId.Value) : history.FirstOrDefault();
+    }
+
+    private bool EnsureAuthenticated()
+    {
+        if (string.IsNullOrEmpty(currentUserId))
+        {
+            errorMessage = "В режиме гостя доступен только просмотр. Войдите в аккаунт или зарегистрируйтесь, чтобы вносить изменения.";
+            return false;
+        }
+        return true;
     }
 
     private void StartCreateProfile()
     {
         ClearMessages();
+        if (!EnsureAuthenticated()) return;
         profileForm = new ProfileForm { TypeId = workoutTypes.FirstOrDefault()?.Id ?? 0 };
         profileEditorOpen = true;
         historyEditorOpen = false;
@@ -313,8 +376,14 @@
     private async Task StartEditProfile(int profileId)
     {
         ClearMessages();
+        if (!EnsureAuthenticated()) return;
         var profile = profiles.FirstOrDefault(p => p.Id == profileId);
         if (profile is null) return;
+        if (profile.OwnerId is not null && profile.OwnerId != currentUserId)
+        {
+            errorMessage = "Нельзя изменить чужой или системный профиль. Создайте свой собственный.";
+            return;
+        }
         profileForm = new ProfileForm { Id = profile.Id, TypeId = workoutTypes.FirstOrDefault(t => t.Name == profile.WorkoutType)?.Id ?? 0, Title = profile.Title, RoundsCount = profile.RoundsCount, WorkSeconds = profile.WorkSeconds, RestSeconds = profile.RestSeconds, IsPreset = profile.IsPreset };
         profileEditorOpen = true;
         historyEditorOpen = false;
@@ -332,18 +401,15 @@
         if (validationError is not null) { errorMessage = validationError; return; }
         try
         {
-            selectedProfileId = await service.SaveProfileAsync(profileForm);
+            selectedProfileId = await service.SaveProfileAsync(profileForm, currentUserId);
             profileEditorOpen = false;
             statusMessage = "Профиль сохранён.";
             await ReloadAsync();
         }
-        catch (DbUpdateException)
-        {
-            errorMessage = "Профиль с таким названием уже существует или данные не прошли проверку базы.";
-        }
+        catch (UnauthorizedAccessException ex) { errorMessage = ex.Message; }
+        catch (DbUpdateException) { errorMessage = "Профиль с таким названием уже существует или данные не прошли проверку базы."; }
     }
-
-    private void SelectProfile(int profileId)
+        private void SelectProfile(int profileId)
     {
         selectedProfileId = profileId;
         selectedProfile = profiles.FirstOrDefault(p => p.Id == profileId);
@@ -352,6 +418,12 @@
     private void AskDeleteProfile(ProfileItem profile)
     {
         ClearMessages();
+        if (!EnsureAuthenticated()) return;
+        if (profile.OwnerId is not null && profile.OwnerId != currentUserId)
+        {
+            errorMessage = "Вы можете удалять только свои собственные профили.";
+            return;
+        }
         pendingDeleteProfile = profile;
         pendingDeleteHistory = null;
     }
@@ -368,19 +440,26 @@
         }
         try
         {
-            await service.DeleteProfileAsync(profile.Id);
+            await service.DeleteProfileAsync(profile.Id, currentUserId);
             selectedProfileId = null;
             statusMessage = "Профиль удалён.";
             await ReloadAsync();
         }
-        catch (InvalidOperationException ex) { errorMessage = ex.Message; }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException) { errorMessage = ex.Message; }
     }
 
     private void StartCreateHistory()
     {
-        if (profiles.Count == 0) return;
         ClearMessages();
-        historyForm = new HistoryForm { ProfileId = selectedProfileId ?? profiles[0].Id, FinishedAt = DateTime.Now };
+        if (!EnsureAuthenticated()) return;
+        var myProfiles = profiles.Where(p => p.OwnerId == currentUserId).ToList();
+        if (myProfiles.Count == 0)
+        {
+            errorMessage = "Сначала создайте свой профиль тренировки, чтобы записывать в него историю.";
+            return;
+        }
+        var defaultProfileId = myProfiles.Any(p => p.Id == selectedProfileId) ? selectedProfileId!.Value : myProfiles[0].Id;
+        historyForm = new HistoryForm { ProfileId = defaultProfileId, FinishedAt = DateTime.Now };
         historyEditorOpen = true;
         profileEditorOpen = false;
     }
@@ -388,8 +467,14 @@
     private async Task StartEditHistory(int historyId)
     {
         ClearMessages();
+        if (!EnsureAuthenticated()) return;
         var item = history.FirstOrDefault(h => h.Id == historyId);
         if (item is null) return;
+        if (item.OwnerId != currentUserId)
+        {
+            errorMessage = "Вы можете изменять только свои записи истории.";
+            return;
+        }
         var profile = profiles.FirstOrDefault(p => p.Title == item.ProfileName);
         historyForm = new HistoryForm { Id = item.Id, ProfileId = profile?.Id ?? 0, CompletedRounds = item.CompletedRounds, FinishedAt = item.FinishedAt.ToLocalTime() };
         historyEditorOpen = true;
@@ -409,15 +494,13 @@
         if (validationError is not null) { errorMessage = validationError; return; }
         try
         {
-            selectedHistoryId = await service.SaveHistoryAsync(historyForm);
+            selectedHistoryId = await service.SaveHistoryAsync(historyForm, currentUserId);
             historyEditorOpen = false;
             statusMessage = "Запись истории сохранена.";
             await ReloadAsync();
         }
-        catch (DbUpdateException)
-        {
-            errorMessage = "Запись не удалось сохранить. Проверьте выбранный профиль и дату.";
-        }
+        catch (UnauthorizedAccessException ex) { errorMessage = ex.Message; }
+        catch (DbUpdateException) { errorMessage = "Запись не удалось сохранить. Проверьте выбранный профиль и дату."; }
     }
 
     private void SelectHistory(int historyId)
@@ -429,6 +512,12 @@
     private void AskDeleteHistory(HistoryItem item)
     {
         ClearMessages();
+        if (!EnsureAuthenticated()) return;
+        if (item.OwnerId != currentUserId)
+        {
+            errorMessage = "Вы можете удалять только свои записи истории.";
+            return;
+        }
         pendingDeleteHistory = item;
         pendingDeleteProfile = null;
     }
@@ -440,12 +529,12 @@
         pendingDeleteHistory = null;
         try
         {
-            await service.DeleteHistoryAsync(historyItem.Id);
+            await service.DeleteHistoryAsync(historyItem.Id, currentUserId);
             selectedHistoryId = null;
             statusMessage = "Запись истории удалена.";
             await ReloadAsync();
         }
-        catch (InvalidOperationException ex) { errorMessage = ex.Message; }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException) { errorMessage = ex.Message; }
     }
 
     private void CancelDelete()
@@ -461,5 +550,7 @@
     }
 
     private static string FormatSeconds(int seconds) => seconds >= 60 ? $"{seconds / 60}:{seconds % 60:D2}" : $"{seconds} сек";
-
 }
+
+
+

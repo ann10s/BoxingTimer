@@ -309,6 +309,11 @@ namespace TeamProject.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_preset");
 
+                    b.Property<string>("OwnerId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("owner_id");
+
                     b.Property<int>("RestSeconds")
                         .HasColumnType("integer")
                         .HasColumnName("rest_seconds");

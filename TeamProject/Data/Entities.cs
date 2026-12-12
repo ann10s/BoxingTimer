@@ -15,6 +15,9 @@ public class WorkoutType
 public class WorkoutProfile
 {
     public int Id { get; set; }
+    [MaxLength(450)]
+    public string? OwnerId { get; set; }
+
 
     public int TypeId { get; set; }
     public WorkoutType Type { get; set; } = null!;
