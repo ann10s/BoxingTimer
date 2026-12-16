@@ -143,11 +143,22 @@
                 <div class="progress-caption"><span>НАЧАЛО</span><span>@PhaseLabel</span><span>ФИНИШ</span></div>
             </div>
 
-            <div class="timer-controls">
-                <button class="button button-secondary" type="button" @onclick="PauseWorkout"><span>@(isPaused ? "ПРОДОЛЖИТЬ" : "ПАУЗА")</span><b>@(isPaused ? "▶" : "Ⅱ")</b></button>
-                <button class="button button-ghost" type="button" @onclick="ResetWorkout">СБРОСИТЬ</button>
-                <button class="button button-ochre" type="button" @onclick="SkipPhase">ПРОПУСТИТЬ <b>→</b></button>
-            </div>
+            @if (isRunning)
+            {
+                <div class="timer-controls">
+                    <button class="button button-secondary" type="button" @onclick="PauseWorkout"><span>@(isPaused ? "ПРОДОЛЖИТЬ" : "ПАУЗА")</span><b>@(isPaused ? "▶" : "Ⅱ")</b></button>
+                    <button class="button button-ghost" type="button" @onclick="ResetWorkout">СБРОСИТЬ</button>
+                    <button class="button button-ochre" type="button" @onclick="SkipPhase">ПРОПУСТИТЬ <b>→</b></button>
+                </div>
+            }
+            else
+            {
+                <div class="timer-controls">
+                    <button class="button button-primary" type="button" @onclick="StartWorkout"><span>ПОВТОРИТЬ</span><b>↻</b></button>
+                    <button class="button button-ghost" type="button" @onclick="ResetWorkout">К НАСТРОЙКЕ</button>
+                </div>
+            }
+
 
             @if (!isRunning && remainingSeconds == 0)
             {
@@ -274,6 +285,7 @@
         {
             if (currentRound >= rounds)
             {
+                remainingSeconds = 0;
                 isRunning = false;
                 timer?.Dispose();
                 timer = null;
@@ -291,6 +303,7 @@
 
         if (currentRound >= rounds)
         {
+            remainingSeconds = 0;
             isRunning = false;
             timer?.Dispose();
             timer = null;
